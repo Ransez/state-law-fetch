@@ -42,7 +42,26 @@ jobs:
                   body = b""; rec.update(status=0, error=repr(e)[:300])
                   if "CERTIFICATE_VERIFY_FAILED" in rec["error"]:
                       import subprocess
-                      p = subprocess.run(["curl", "-sS", "-L", "--max-time", "60", "-A", "Mozilla/5.0 (compatible; research-client/1.0)", "-w", "\n%{http_code} %{url_effective}", url], capture_output=True)
+                      # Incomplete server chain: fetch the missing intermediate from the certificate's own AIA "CA Issuers" URL
+                      # (what browsers do), add it to a local bundle, and verify normally against it.
+                      import ssl, socket, re as _re
+                      hostname = urlparse(url).hostname
+                      bundle = "ca-bundle.pem"
+                      if not os.path.exists(bundle):
+                          open(bundle, "wb").write(open("/etc/ssl/certs/ca-certificates.crt", "rb").read())
+                      try:
+                          ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+                          with socket.create_connection((hostname, 443), timeout=30) as s, ctx.wrap_socket(s, server_hostname=hostname) as ss:
+                              der = ss.getpeercert(binary_form=True)
+                          open("leaf.der", "wb").write(der)
+                          txt = subprocess.run(["openssl", "x509", "-inform", "DER", "-in", "leaf.der", "-noout", "-text"], capture_output=True, text=True).stdout
+                          for aia in _re.findall(r"CA Issuers - URI:(\S+)", txt):
+                              subprocess.run(["curl", "-sS", "--max-time", "30", "-o", "inter.bin", aia])
+                              pem = subprocess.run(["openssl", "x509", "-inform", "DER", "-in", "inter.bin"], capture_output=True).stdout or subprocess.run(["openssl", "x509", "-in", "inter.bin"], capture_output=True).stdout
+                              if pem: open(bundle, "ab").write(b"\n" + pem); rec["aia"] = aia
+                      except Exception as e2:
+                          rec["aia_error"] = repr(e2)[:200]
+                      p = subprocess.run(["curl", "-sS", "-L", "--cacert", bundle, "--max-time", "60", "-A", "Mozilla/5.0 (compatible; research-client/1.0)", "-w", "\n%{http_code} %{url_effective}", url], capture_output=True)
                       if p.returncode == 0:
                           raw, _, tail = p.stdout.rpartition(b"\n")
                           code, _, eff = tail.decode().partition(" ")
