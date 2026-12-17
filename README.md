@@ -1,0 +1,1 @@
+Private helper: fetches public official US state statute pages from a US-hosted runner and returns the raw responses as an artifact. Plain HTTP only, one request per host every 1.5 s, no browser, no CAPTCHA handling.
