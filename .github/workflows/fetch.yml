@@ -40,6 +40,15 @@ jobs:
                   body = e.read() or b""; rec.update(status=e.code, final_url=e.geturl(), content_type=e.headers.get("Content-Type") if e.headers else None)
               except Exception as e:
                   body = b""; rec.update(status=0, error=repr(e)[:300])
+                  if "CERTIFICATE_VERIFY_FAILED" in rec["error"]:
+                      import subprocess
+                      p = subprocess.run(["curl", "-sS", "-L", "--max-time", "60", "-A", "Mozilla/5.0 (compatible; research-client/1.0)", "-w", "\n%{http_code} %{url_effective}", url], capture_output=True)
+                      if p.returncode == 0:
+                          raw, _, tail = p.stdout.rpartition(b"\n")
+                          code, _, eff = tail.decode().partition(" ")
+                          body = raw; rec.update(status=int(code), final_url=eff, via="curl", error=None)
+                      else:
+                          rec["error"] += " | curl: " + p.stderr.decode()[:200]
               last[host] = time.time()
               open(f"out/{name}", "wb").write(body)
               rec.update(bytes=len(body), sha256=hashlib.sha256(body).hexdigest(), fetched_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
